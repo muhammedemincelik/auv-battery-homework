@@ -1,6 +1,7 @@
 import rclpy
 from rclpy.node import Node
 from std_msgs.msg import Float32
+from std_srvs.srv import Trigger
 
 
 class MonitorNode(Node):
@@ -12,6 +13,8 @@ class MonitorNode(Node):
             self.listener_callback,
             10
         )
+        self.recharge_client = self.create_client(Trigger, '/recharge')
+        self.recharge_in_progress = False
 
     def listener_callback(self, msg):
         level = msg.data
@@ -19,6 +22,24 @@ class MonitorNode(Node):
             self.get_logger().warn(f'UYARI: Pil seviyesi düşük! (%{level:.1f})')
         else:
             self.get_logger().info(f'Pil seviyesi: %{level:.1f}')
+
+        if level < 5.0 and not self.recharge_in_progress:
+            if self.recharge_client.service_is_ready():
+                self.recharge_in_progress = True
+                self.get_logger().warn('Pil %5 altına indi, otomatik şarj başlatılıyor...')
+                future = self.recharge_client.call_async(Trigger.Request())
+                future.add_done_callback(self.recharge_response_callback)
+            else:
+                self.get_logger().warn('/recharge servisi henüz hazır değil.')
+
+    def recharge_response_callback(self, future):
+        try:
+            response = future.result()
+            self.get_logger().info(f'Otomatik şarj cevabı: {response.message}')
+        except Exception as e:
+            self.get_logger().error(f'Otomatik şarj hatası: {e}')
+        finally:
+            self.recharge_in_progress = False
 
 
 def main(args=None):
